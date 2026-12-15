@@ -87,7 +87,7 @@ dsh-bridge ask --json "统计 src 下 TODO 数量"
 | `CODEX_BIN` | codex 可执行文件，默认从 PATH 找 |
 | `DSH_HOME` | DSH 配置根，默认 `~/.dsh` |
 | `DSH_BRIDGE_HOME` | 状态目录，默认 `~/.codex-dsh-bridge` |
-| `DSH_BRIDGE_PROFILE` | 用哪个 DSH 档生成模型 patch，默认 `web` |
+| `DSH_BRIDGE_PROFILE` | 用哪个 DSH 档生成模型 patch；未设置时自动选含完整模型配置的档（优先 desktop，其次 web） |
 
 ### 插件配置（DSH 侧）
 
@@ -107,7 +107,7 @@ dsh-bridge ask --json "统计 src 下 TODO 数量"
 
 ### DSH 侧怎么拿到模型和凭据
 
-`dsh-bridge` 从 `DSH_BRIDGE_PROFILE`（默认 `web`）的 `cordis.patch.yml` 里抽出 `agent-default-model` 与 `llm-pi-ai` 两段，生成 `~/.codex-dsh-bridge/model.patch.yml`，再用 `dsh --profile headless --patch <这个文件>` 启动。`apiKeyEnv` 指向的密钥从 `~/.dsh/.credentials.yaml` 读出来，只注入子进程环境，不落盘、不进 patch。所以换了模型/网关只要改 web 档，别处不用动。
+`dsh-bridge` 从 `DSH_BRIDGE_PROFILE` 指定的档（未指定时自动选含完整模型配置的档，优先 desktop、其次 web）的 `cordis.patch.yml` 里抽出 `agent-default-model` 与 `llm-pi-ai` 两段，生成 `~/.codex-dsh-bridge/model.patch.yml`，再用 `dsh --profile headless --patch <这个文件>` 启动。选档要求该档同时具备 `agent-default-model` 且 `llm-pi-ai` 定义了引用的 provider；源内容变化时缓存会自动重建。`apiKeyEnv` 指向的密钥从 `~/.dsh/.credentials.yaml` 读出来，只注入子进程环境，不落盘、不进 patch。所以换了模型/网关只要改对应档，别处不用动。
 
 ## 5. 状态、日志与排障
 

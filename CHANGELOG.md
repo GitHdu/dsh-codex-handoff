@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- 修复未指定 `DSH_BRIDGE_PROFILE` 时误选缺少 `agent-default-model` 的 desktop profile，导致 headless 回落到 `deepseek-official` 并鉴权失败的问题；现在选择含 `agent-default-model` 且 `llm-pi-ai` 定义了对应 provider 的档。
+- 修复模型 patch 缓存只比较 mtime、源内容变化但缓存时间更新时不重建的问题；现在按生成内容比对刷新。
+- 修复同步 `ask --session` 没有把 `--session` 转成 `--session-id`，以及续聊时没有沿用会话原工作区的问题。
+
 ## 0.1.0 — 2026-10-23
 
 首个公开版本。

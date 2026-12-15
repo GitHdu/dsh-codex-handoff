@@ -159,8 +159,8 @@ DSH 内的反向：codex_task ──► codex exec --json --output-last-message
 ```
 
 - 完成信号：`dsh-bridge` 是 DSH 的父进程，**进程退出即完成**，不需要 DSH hook。
-- 会话续聊：DSH 侧 `--session session-…`；Codex 侧 `thread` / `codex_send`。
-- 模型一致：自动从 DSH 的 desktop/web profile 抽 `agent-default-model` + `llm-pi-ai` 生成 patch，headless 会话用的是你在 GUI 里选的同一个模型；凭据从 `~/.dsh/.credentials.yaml` 读入子进程环境。
+- 会话续聊：DSH 侧 `--session session-…`（未指定 `--workspace` 时自动沿用会话上次的工作区）；Codex 侧 `thread` / `codex_send`。
+- 模型一致：自动从含完整模型配置的 DSH desktop/web profile（优先 desktop，其次 web）抽 `agent-default-model` + `llm-pi-ai` 生成 patch，profile 内容变化时自动重建；headless 会话用的是你在 GUI 里选的同一个模型。凭据从 `~/.dsh/.credentials.yaml` 读入子进程环境。
 
 ## 配置文件与命令
 
@@ -176,7 +176,7 @@ dsh-bridge doctor
 | 选项 | 说明 |
 | --- | --- |
 | `--background` | 立即返回；结果稍后自动回到 Codex 会话。长任务用这个 |
-| `--session` | 续用已有 DSH 会话，保持上下文 |
+| `--session` | 续用已有 DSH 会话，保持上下文；未指定 `--workspace` 时沿用会话上次的工作区 |
 | `--notify` | 回告方式：`auto`（默认，从 Codex 调用时走 queue）、`queue`、`resume`、`off` |
 | `--thread` | 回告目标 Codex 线程（默认取 `CODEX_THREAD_ID`，带调用链安全检查） |
 | `--json` | 输出一行 JSON 摘要，给 Agent 解析用 |

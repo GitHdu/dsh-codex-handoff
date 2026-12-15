@@ -118,7 +118,7 @@ Codex thread T ── dsh-bridge ask --background ──► dsh --profile headle
 
 - **Completion signal**: the bridge is DSH's parent process; exit == done. No hooks required.
 - **Continuation**: DSH `--session session-…`, Codex `thread` / `codex_send`.
-- **Model parity**: the bridge derives a headless patch from your desktop/web profile (`agent-default-model` + `llm-pi-ai`) and injects credentials from `~/.dsh/.credentials.yaml` in memory only.
+- **Model parity**: the bridge derives a headless patch from a complete desktop/web profile (desktop first, then web; the profile must define `agent-default-model` and the `llm-pi-ai` provider it references), rebuilds the cached patch whenever the source content changes, and injects credentials from `~/.dsh/.credentials.yaml` in memory only.
 
 ## Commands
 

@@ -94,25 +94,68 @@ function detectDshBin() {
   return 'dsh';
 }
 
-/** Pick the profile whose model config the headless run should mirror. */
+/** Extract the two blocks (and model identity) the bridge mirrors from a profile patch. */
+function analyzeProfilePatch(text) {
+  const blocks = [];
+  for (const p of text.split(/^(?=- id: )/m)) {
+    const m = p.match(/^- id: (\S+)/);
+    if (m && (m[1] === 'agent-default-model' || m[1] === 'llm-pi-ai')) blocks.push(p.trimEnd());
+  }
+  const modelBlock = blocks.find((b) => /^- id: agent-default-model\b/.test(b)) || '';
+  const llmBlock = blocks.find((b) => /^- id: llm-pi-ai\b/.test(b)) || '';
+  const provider = (modelBlock.match(/^\s*provider:\s*(\S+)\s*$/m) || [])[1] || null;
+  const model = (modelBlock.match(/^\s*model:\s*(\S+)\s*$/m) || [])[1] || null;
+  const escaped = provider ? provider.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+  const providerDefined = !!(
+    provider &&
+    llmBlock &&
+    new RegExp(`^\\s{2,}${escaped}:\\s*$`, 'm').test(llmBlock)
+  );
+  return {
+    blocks,
+    hasAgentDefaultModel: !!modelBlock,
+    hasLlmPiAi: !!llmBlock,
+    provider,
+    model,
+    providerDefined,
+  };
+}
+
+function readProfilePatch(name) {
+  const src = path.join(DSH_HOME, 'profiles', name, 'cordis.patch.yml');
+  if (!fs.existsSync(src)) return null;
+  const text = fs.readFileSync(src, 'utf8');
+  return { name, src, text, ...analyzeProfilePatch(text) };
+}
+
+/**
+ * Pick a profile that can actually configure headless's model: it needs
+ * agent-default-model plus an llm-pi-ai provider definition for the referenced
+ * provider. A profile that only holds an llm-pi-ai block (e.g. a desktop patch
+ * with no model selection) must not shadow a complete one.
+ */
 function detectSourceProfile() {
   if (process.env.DSH_BRIDGE_PROFILE) return process.env.DSH_BRIDGE_PROFILE;
-  const base = path.join(DSH_HOME, 'profiles');
-  const preferred = ['desktop', 'web'];
-  for (const name of preferred) {
-    if (fs.existsSync(path.join(base, name, 'cordis.patch.yml'))) return name;
-  }
+  const names = ['desktop', 'web'];
   try {
-    for (const name of fs.readdirSync(base)) {
-      if (fs.existsSync(path.join(base, name, 'cordis.patch.yml'))) return name;
+    for (const name of fs.readdirSync(path.join(DSH_HOME, 'profiles'))) {
+      if (!names.includes(name)) names.push(name);
     }
   } catch {
     /* no profiles yet */
   }
-  return 'desktop';
+  let firstWithModel = null;
+  let firstExisting = null;
+  for (const name of names) {
+    const profile = readProfilePatch(name);
+    if (!profile) continue;
+    if (!firstExisting) firstExisting = name;
+    if (!firstWithModel && profile.hasAgentDefaultModel) firstWithModel = name;
+    if (profile.hasAgentDefaultModel && profile.hasLlmPiAi && profile.providerDefined) return name;
+  }
+  return firstWithModel || firstExisting || 'desktop';
 }
 
-const SOURCE_PROFILE = detectSourceProfile();
 const DSH_BIN = detectDshBin();
 
 function detectCodex() {
@@ -273,31 +316,36 @@ function detectCodexThread() {
  * cordis.patch.yml 里（provider / model / providers 列表）。这里把这两段抽出来
  * 生成一个 patch 覆盖层，让 headless 用与 GUI 完全相同的模型。
  */
-function ensureModelPatch({ force = false } = {}) {
-  const src = path.join(DSH_HOME, 'profiles', SOURCE_PROFILE, 'cordis.patch.yml');
-  const info = { src, patchPath: null, provider: null, model: null, apiKeyEnvs: [] };
-  if (!fs.existsSync(src)) return { ...info, reason: `找不到 ${src}` };
-
-  const srcStat = fs.statSync(src);
-  const outStat = fs.existsSync(PATCH_PATH) ? fs.statSync(PATCH_PATH) : null;
-  if (outStat && !force && outStat.mtimeMs >= srcStat.mtimeMs) {
-    const text = fs.readFileSync(PATCH_PATH, 'utf8');
-    return Object.assign(info, parsePatchInfo(text), { patchPath: PATCH_PATH });
+function ensureModelPatch() {
+  const profileName = detectSourceProfile();
+  const src = path.join(DSH_HOME, 'profiles', profileName, 'cordis.patch.yml');
+  const info = {
+    src,
+    sourceProfile: profileName,
+    patchPath: null,
+    provider: null,
+    model: null,
+    apiKeyEnvs: [],
+  };
+  const profile = readProfilePatch(profileName);
+  if (!profile) return { ...info, reason: `找不到 ${src}` };
+  if (!profile.hasAgentDefaultModel) {
+    return { ...info, reason: `${src} 里没有 agent-default-model 配置` };
+  }
+  if (!profile.hasLlmPiAi) {
+    return { ...info, reason: `${src} 里没有 llm-pi-ai 配置` };
+  }
+  if (!profile.provider) {
+    return { ...info, reason: `${src} 的 agent-default-model 没有 provider` };
+  }
+  if (!profile.providerDefined) {
+    return { ...info, reason: `${src} 的 llm-pi-ai 没有定义 provider "${profile.provider}"` };
   }
 
-  const raw = fs.readFileSync(src, 'utf8');
-  const parts = raw.split(/^(?=- id: )/m);
-  const blocks = [];
-  for (const p of parts) {
-    const m = p.match(/^- id: (\S+)/);
-    if (m && (m[1] === 'agent-default-model' || m[1] === 'llm-pi-ai')) blocks.push(p.trimEnd());
-  }
-  if (!blocks.length) {
-    return { ...info, reason: `${src} 里没有 agent-default-model / llm-pi-ai 配置` };
-  }
-  const text = `# generated by dsh-codex-handoff from ${src}\n${blocks.join('\n')}\n`;
+  const text = `# generated by dsh-codex-handoff from ${src}\n${profile.blocks.join('\n')}\n`;
   ensureDirs();
-  fs.writeFileSync(PATCH_PATH, text);
+  const current = fs.existsSync(PATCH_PATH) ? fs.readFileSync(PATCH_PATH, 'utf8') : null;
+  if (current !== text) fs.writeFileSync(PATCH_PATH, text);
   return Object.assign(info, parsePatchInfo(text), { patchPath: PATCH_PATH });
 }
 
@@ -351,21 +399,26 @@ function dshEnv(extra = {}) {
 
 /* --------------------------------------------------------------- DS H run */
 
+function buildDshArgs(patch, opts, record) {
+  const args = ['--profile', 'headless'];
+  if (patch.patchPath) args.push('--patch', patch.patchPath);
+  args.push('--json');
+  const sessionId = opts.sessionId || opts.session || record.sessionId;
+  if (sessionId) args.push('--session-id', sessionId);
+  args.push(opts.task);
+  return args;
+}
+
 function runDsh(record, opts, onEvent) {
   const patch = ensureModelPatch();
   const env = dshEnv();
   const creds = resolveCredentialEnvs(patch.apiKeyEnvs, env);
-
-  const args = ['--profile', 'headless'];
-  if (patch.patchPath) args.push('--patch', patch.patchPath);
-  args.push('--json');
-  if (opts.sessionId) args.push('--session-id', opts.sessionId);
-  args.push(opts.task);
+  const args = buildDshArgs(patch, opts, record);
 
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawnCli(DSH_BIN, args, {
-      cwd: opts.workspace,
+      cwd: record.workspace || opts.workspace || process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -607,11 +660,34 @@ async function executeRun(record, opts, { detached = false } = {}) {
   return result.ok ? 0 : 1;
 }
 
+/** Reuse the workspace a session was created in; DSH refuses to resume it elsewhere. */
+function findSessionWorkspace(sessionId) {
+  let files = [];
+  try {
+    files = fs.readdirSync(RUNS_DIR).filter((f) => f.endsWith('.json'));
+  } catch {
+    return null;
+  }
+  let found = null;
+  for (const file of files) {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(RUNS_DIR, file), 'utf8'));
+      if (r.sessionId !== sessionId || !r.workspace || !fs.existsSync(r.workspace)) continue;
+      if (!found || String(r.createdAt || '') > String(found.createdAt || '')) found = r;
+    } catch {
+      /* skip unreadable record */
+    }
+  }
+  return found ? found.workspace : null;
+}
+
 async function cmdAsk(opts) {
   ensureDirs();
   const task = opts.task;
   if (!task) die('缺少任务文本：bridge ask "要 DSH 做什么"');
-  const workspace = path.resolve(opts.workspace || process.cwd());
+  const workspace = path.resolve(
+    opts.workspace || (opts.session ? findSessionWorkspace(opts.session) : null) || process.cwd(),
+  );
   if (!fs.existsSync(workspace)) die(`工作区不存在：${workspace}`);
 
   const runId = newRunId();
@@ -797,7 +873,11 @@ function cmdDoctor() {
   }
   const patch = ensureModelPatch();
   add('模型 patch', !!patch.patchPath, patch.patchPath || patch.reason || '未生成');
-  add('模型', !!patch.provider, `${patch.provider || '?'} / ${patch.model || '?'}（来源：${SOURCE_PROFILE} 档）`);
+  add(
+    '模型',
+    !!patch.provider,
+    `${patch.provider || '?'} / ${patch.model || '?'}（来源：${patch.sourceProfile || '?'} 档）`,
+  );
   const envCopy = { ...process.env };
   const creds = resolveCredentialEnvs(patch.apiKeyEnvs, envCopy);
   for (const name of patch.apiKeyEnvs) {
@@ -950,9 +1030,28 @@ async function main() {
   }
 }
 
-main()
-  .then((code) => process.exit(code ?? 0))
-  .catch((err) => {
-    process.stderr.write(`bridge: ${err?.stack || err}\n`);
-    process.exit(1);
-  });
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(SELF);
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
+  main()
+    .then((code) => process.exit(code ?? 0))
+    .catch((err) => {
+      process.stderr.write(`bridge: ${err?.stack || err}\n`);
+      process.exit(1);
+    });
+}
+
+export {
+  analyzeProfilePatch,
+  buildDshArgs,
+  detectSourceProfile,
+  ensureModelPatch,
+  findSessionWorkspace,
+};
